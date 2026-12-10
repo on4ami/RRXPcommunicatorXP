@@ -72,5 +72,14 @@ PC unless host = 0.0.0.0 is set. Copy rrxp_xp.example.ini to rrxp_xp.ini to
 change these settings. Remembering the login password ("paswoord onthouden")
 is not supported by this edition.
 
+Settings file (rrxp_xp.ini)
+---------------------------
+rrxp_xp.ini sits next to RRXP_XP.exe (or rrxp_xp.py); copy
+rrxp_xp.example.ini to start. [omnirig] holds the chosen rig (1/2), the VFO
+shown in the window (A/B) and auto_connect (connect at start-up). The program
+writes rig and vfo back when you change them. The radio's COM port, speed and
+rig type stay in OmniRig's own settings. [wsrigctl] holds the RRXP
+WebSocket settings described above.
+
 Frequency/mode writes depend on support in the selected OmniRig rig
 definition. If a write fails, check that rig definition and OmniRig's status.
