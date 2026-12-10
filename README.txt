@@ -12,7 +12,7 @@ Features
 - Set VFO A/B frequency in MHz and set mode (CW, CW-R, USB, LSB, DATA-U,
   DATA-L, AM or FM).
 - RRXP WebSocket (ws://localhost:4531/proxy) so RRXPV2 web pages such as
-  https://k9ay.rrxp.be follow the rig and can tune it ("RRXP Communicator
+  https://k9ay.rrxp.be and https://beverages.rrxp.be follow the rig and can tune it ("RRXP Communicator
   volgen" in the web app).
 - Does not transmit or control PTT.
 
@@ -49,8 +49,8 @@ Use
 3. Select VFO A/B, enter the desired frequency in MHz, and click Instellen.
    Select a mode and click the adjacent Instellen button to change mode.
 
-RRXPV2 web pages (k9ay.rrxp.be)
--------------------------------
+RRXPV2 web pages (k9ay.rrxp.be, beverages.rrxp.be)
+---------------------------------------------------
 At start-up the program listens on ws://127.0.0.1:4531/proxy, the address the
 RRXPV2 web app (cat_worker.js) uses for the RRXP communicator. The bottom line
 of the window shows the WebSocket state:
@@ -67,7 +67,7 @@ to tune the rig from the SDR, "ook naar rig sturen". The page reads VFO A
 OmniRig has no RTTY mode: RTTY is set as DATA-L, RTTY-R as DATA-U.
 
 Only pages listed in allowed_origins may connect (default
-https://k9ay.rrxp.be and https://*.rrxp.be). The browser must run on the same
+https://k9ay.rrxp.be, https://beverages.rrxp.be and https://*.rrxp.be). The browser must run on the same
 PC unless host = 0.0.0.0 is set. Copy rrxp_xp.example.ini to rrxp_xp.ini to
 change these settings. Remembering the login password ("paswoord onthouden")
 is not supported by this edition.

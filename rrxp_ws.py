@@ -45,7 +45,7 @@ except ImportError:
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4531
-DEFAULT_ALLOWED_ORIGINS = "https://k9ay.rrxp.be https://*.rrxp.be"
+DEFAULT_ALLOWED_ORIGINS = "https://k9ay.rrxp.be https://beverages.rrxp.be https://*.rrxp.be"
 CAT_WS_PATH = "/proxy"
 CAT_STATUS_PATH = "/cat/status"
 CAT_SUBPROTOCOL = "rrxp-cat-v1"

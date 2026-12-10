@@ -99,6 +99,7 @@ class OriginTests(unittest.TestCase):
     def test_default_origins(self):
         allowed = rrxp_ws.parse_origins(rrxp_ws.DEFAULT_ALLOWED_ORIGINS)
         self.assertTrue(rrxp_ws.origin_allowed("https://k9ay.rrxp.be", allowed))
+        self.assertTrue(rrxp_ws.origin_allowed("https://beverages.rrxp.be", allowed))
         self.assertTrue(rrxp_ws.origin_allowed("https://bev.rrxp.be/", allowed))
         self.assertFalse(rrxp_ws.origin_allowed("http://k9ay.rrxp.be", allowed))
         self.assertFalse(rrxp_ws.origin_allowed("https://evil.example", allowed))
@@ -184,6 +185,16 @@ class ServerTests(unittest.TestCase):
         client = WsClient(self.port, origin="https://evil.example")
         try:
             self.assertIn("403", client.response.split("\r\n")[0])
+        finally:
+            client.close()
+
+    def test_beverages_page_is_accepted(self):
+        client = WsClient(self.port, origin="https://beverages.rrxp.be")
+        try:
+            self.assertIn("101 Switching Protocols", client.response)
+            client.send(";m\n")
+            self.assertEqual(client.recv(),
+                             (0x1, b"get_mode:;Mode: USB;Passband: 2400;RPRT 0\n"))
         finally:
             client.close()
 
