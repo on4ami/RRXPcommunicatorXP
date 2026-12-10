@@ -45,10 +45,81 @@ def app_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def config_path():
+    return os.path.join(app_dir(), CONFIG_NAME)
+
+
+def _is_true(text):
+    return text.strip().lower() not in ("0", "no", "false", "off", "nee")
+
+
+def load_omnirig_config(path=None):
+    """[omnirig] settings: rig (1/2), vfo (A/B) and auto_connect.
+
+    The radio's COM port, baud rate and rig type stay in OmniRig's own
+    settings window; this program only selects Rig1 or Rig2."""
+    cfg = configparser.RawConfigParser()
+    cfg.read(path or config_path())
+
+    def get(name, default):
+        if cfg.has_option("omnirig", name):
+            return cfg.get("omnirig", name).strip()
+        return default
+
+    rig = get("rig", "1")
+    vfo = get("vfo", "A").upper()
+    return {
+        "rig": rig if rig in ("1", "2") else "1",
+        "vfo": vfo if vfo in ("A", "B") else "A",
+        "auto_connect": _is_true(get("auto_connect", "yes")),
+    }
+
+
+def save_setting(path, section, key, value):
+    """Write one key into the INI file, keeping comments and layout.
+    Adds the section and/or key when missing; creates the file if needed."""
+    try:
+        with open(path) as handle:
+            lines = handle.read().splitlines()
+    except IOError:
+        lines = []
+    header = "[{}]".format(section).lower()
+    start = None
+    for i, line in enumerate(lines):
+        if line.strip().lower() == header:
+            start = i
+            break
+    new_line = "{} = {}".format(key, value)
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.extend(["[{}]".format(section), new_line])
+    else:
+        end = len(lines)
+        for i in range(start + 1, len(lines)):
+            if lines[i].strip().startswith("["):
+                end = i
+                break
+        for i in range(start + 1, end):
+            stripped = lines[i].strip()
+            if stripped[:1] in (";", "#") or "=" not in stripped:
+                continue
+            if stripped.split("=", 1)[0].strip().lower() == key.lower():
+                lines[i] = new_line
+                break
+        else:
+            insert = end
+            while insert > start + 1 and not lines[insert - 1].strip():
+                insert -= 1
+            lines.insert(insert, new_line)
+    with open(path, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
 def load_ws_config(path=None):
     """[wsrigctl] settings from rrxp_xp.ini next to the program (optional)."""
     cfg = configparser.RawConfigParser()
-    cfg.read(path or os.path.join(app_dir(), CONFIG_NAME))
+    cfg.read(path or config_path())
 
     def get(name, default):
         if cfg.has_option("wsrigctl", name):
@@ -170,8 +241,9 @@ class RRXPXPApp(object):
     def __init__(self, root):
         self.root = root
         self.radio = OmniRigControl()
-        self.rig_var = tk.StringVar(value="1")
-        self.vfo_var = tk.StringVar(value="A")
+        self.omnirig_config = load_omnirig_config()
+        self.rig_var = tk.StringVar(value=self.omnirig_config["rig"])
+        self.vfo_var = tk.StringVar(value=self.omnirig_config["vfo"])
         self.frequency_var = tk.StringVar()
         self.mode_var = tk.StringVar(value="USB")
         self.status_var = tk.StringVar(value="Niet verbonden")
@@ -193,7 +265,9 @@ class RRXPXPApp(object):
         root.resizable(False, False)
         self._build_ui()
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.refresh()
+        if self.omnirig_config["auto_connect"]:
+            self.connect(quiet=True)
+        self._tick()
 
     def _build_ui(self):
         frame = ttk.Frame(self.root, padding=12)
@@ -201,13 +275,13 @@ class RRXPXPApp(object):
 
         ttk.Label(frame, text="OmniRig").grid(row=0, column=0, sticky=tk.W)
         ttk.Label(frame, text="Rig").grid(row=1, column=0, sticky=tk.W, pady=5)
-        ttk.OptionMenu(frame, self.rig_var, "1", "1", "2").grid(
+        ttk.OptionMenu(frame, self.rig_var, self.rig_var.get(), "1", "2").grid(
             row=1, column=1, sticky=tk.W, pady=5)
         ttk.Button(frame, text="Verbinden", command=self.connect).grid(
             row=1, column=2, padx=6, pady=5)
 
         ttk.Label(frame, text="VFO").grid(row=2, column=0, sticky=tk.W, pady=5)
-        ttk.OptionMenu(frame, self.vfo_var, "A", "A", "B",
+        ttk.OptionMenu(frame, self.vfo_var, self.vfo_var.get(), "A", "B",
                        command=self.vfo_changed).grid(row=2, column=1,
                                                        sticky=tk.W, pady=5)
         ttk.Label(frame, textvariable=self.current_var).grid(
@@ -236,22 +310,37 @@ class RRXPXPApp(object):
 
         frame.columnconfigure(1, weight=1)
 
-    def connect(self):
+    def connect(self, quiet=False):
         self.radio.disconnect()
         try:
             self.radio.connect(int(self.rig_var.get()))
             self.status_var.set("Verbonden met OmniRig Rig{}".format(
                 self.radio.rig_number))
+            self.remember("rig", self.rig_var.get())
         except Exception as exc:
-            self.status_var.set("Verbinding mislukt")
-            tkMessageBox.showerror(
-                "OmniRig verbinding mislukt",
-                "{}\n\nControleer of OmniRig is geinstalleerd en "
-                "Rig{} is geconfigureerd.".format(exc, self.rig_var.get()))
-        self.refresh()
+            self.status_var.set("Verbinding met OmniRig Rig{} mislukt".format(
+                self.rig_var.get()))
+            if not quiet:
+                tkMessageBox.showerror(
+                    "OmniRig verbinding mislukt",
+                    "{}\n\nControleer of OmniRig is geinstalleerd en "
+                    "Rig{} is geconfigureerd.".format(exc, self.rig_var.get()))
+        if not quiet:
+            self.refresh()
 
     def vfo_changed(self, _value=None):
+        self.remember("vfo", self.vfo_var.get())
         self.refresh()
+
+    def remember(self, key, value):
+        """Store the Rig/VFO choice in [omnirig] of rrxp_xp.ini."""
+        if self.omnirig_config.get(key) == value:
+            return
+        try:
+            save_setting(config_path(), "omnirig", key, value)
+            self.omnirig_config[key] = value
+        except (IOError, OSError) as exc:
+            self.status_var.set("rrxp_xp.ini niet bewaard: {}".format(exc))
 
     def set_frequency(self):
         try:
@@ -343,7 +432,14 @@ class RRXPXPApp(object):
                             state["mode"]))
             except Exception as exc:
                 self.status_var.set("OmniRig uitlezen mislukt: {}".format(exc))
-        self.root.after(250, self.refresh)
+
+    def _tick(self):
+        # The only repeating timer; refresh() itself never reschedules, so
+        # Verbinden or a VFO change cannot start extra polling loops.
+        try:
+            self.refresh()
+        finally:
+            self.root.after(250, self._tick)
 
     def close(self):
         if self.ws_server is not None:

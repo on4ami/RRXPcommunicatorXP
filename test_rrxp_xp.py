@@ -102,5 +102,62 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["allowed_origins"], ["https://a.example"])
 
 
+class OmniRigConfigTests(unittest.TestCase):
+    def setUp(self):
+        handle, self.path = tempfile.mkstemp(suffix=".ini")
+        os.close(handle)
+        os.remove(self.path)
+
+    def tearDown(self):
+        if os.path.exists(self.path):
+            os.remove(self.path)
+
+    def write(self, text):
+        with open(self.path, "w") as f:
+            f.write(text)
+
+    def read(self):
+        with open(self.path) as f:
+            return f.read()
+
+    def test_defaults(self):
+        self.assertEqual(rrxp_xp.load_omnirig_config(self.path),
+                         {"rig": "1", "vfo": "A", "auto_connect": True})
+
+    def test_values_and_invalid_values(self):
+        self.write("[omnirig]\nrig = 2\nvfo = b\nauto_connect = no\n")
+        self.assertEqual(rrxp_xp.load_omnirig_config(self.path),
+                         {"rig": "2", "vfo": "B", "auto_connect": False})
+        self.write("[omnirig]\nrig = 7\nvfo = C\n")
+        cfg = rrxp_xp.load_omnirig_config(self.path)
+        self.assertEqual((cfg["rig"], cfg["vfo"]), ("1", "A"))
+
+    def test_save_replaces_value_and_keeps_comments(self):
+        self.write("; top comment\n[wsrigctl]\nport = 4531\n\n"
+                   "[omnirig]\n; which rig\nrig = 1\nvfo = A\n")
+        rrxp_xp.save_setting(self.path, "omnirig", "rig", "2")
+        self.assertEqual(self.read(), "; top comment\n[wsrigctl]\nport = 4531\n\n"
+                         "[omnirig]\n; which rig\nrig = 2\nvfo = A\n")
+
+    def test_save_adds_key_inside_section(self):
+        self.write("[omnirig]\nrig = 1\n\n[wsrigctl]\nport = 4531\n")
+        rrxp_xp.save_setting(self.path, "omnirig", "vfo", "B")
+        self.assertEqual(self.read(), "[omnirig]\nrig = 1\nvfo = B\n\n"
+                         "[wsrigctl]\nport = 4531\n")
+        self.assertEqual(rrxp_xp.load_ws_config(self.path)["port"], 4531)
+
+    def test_save_adds_section_and_creates_file(self):
+        rrxp_xp.save_setting(self.path, "omnirig", "vfo", "B")
+        self.assertEqual(self.read(), "[omnirig]\nvfo = B\n")
+        self.write("[wsrigctl]\nport = 4600\n")
+        rrxp_xp.save_setting(self.path, "omnirig", "rig", "2")
+        self.assertEqual(self.read(), "[wsrigctl]\nport = 4600\n\n[omnirig]\nrig = 2\n")
+
+    def test_commented_key_is_not_replaced(self):
+        self.write("[omnirig]\n; rig = 1 is the default\n")
+        rrxp_xp.save_setting(self.path, "omnirig", "rig", "2")
+        self.assertEqual(self.read(), "[omnirig]\n; rig = 1 is the default\nrig = 2\n")
+
+
 if __name__ == "__main__":
     unittest.main()
