@@ -3,6 +3,16 @@
 
 from __future__ import print_function
 
+import os
+import sys
+
+try:
+    import configparser
+except ImportError:
+    import ConfigParser as configparser
+
+import rrxp_ws
+
 try:
     import tkinter as tk
     from tkinter import messagebox as tkMessageBox
@@ -25,6 +35,38 @@ MODE_NAMES = {
 }
 MODE_VALUES = dict((name, value) for value, name in MODE_NAMES.items())
 ONLINE_STATUS = 4
+CONFIG_NAME = "rrxp_xp.ini"
+
+
+def app_dir():
+    """Folder of the .exe (PyInstaller) or of this script."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def load_ws_config(path=None):
+    """[wsrigctl] settings from rrxp_xp.ini next to the program (optional)."""
+    cfg = configparser.RawConfigParser()
+    cfg.read(path or os.path.join(app_dir(), CONFIG_NAME))
+
+    def get(name, default):
+        if cfg.has_option("wsrigctl", name):
+            return cfg.get("wsrigctl", name).strip()
+        return default
+
+    enabled = get("enabled", "yes").lower() not in ("0", "no", "false", "off")
+    try:
+        port = int(get("port", str(rrxp_ws.DEFAULT_PORT)))
+    except ValueError:
+        port = rrxp_ws.DEFAULT_PORT
+    return {
+        "enabled": enabled,
+        "host": get("host", rrxp_ws.DEFAULT_HOST) or rrxp_ws.DEFAULT_HOST,
+        "port": port,
+        "allowed_origins": rrxp_ws.parse_origins(
+            get("allowed_origins", rrxp_ws.DEFAULT_ALLOWED_ORIGINS)),
+    }
 
 
 class OmniRigControl(object):
@@ -92,6 +134,23 @@ class OmniRigControl(object):
             "mode": MODE_NAMES.get(mode_value, "Onbekend"),
         }
 
+    def read_both(self):
+        """VFO A, VFO B and mode for the RRXP WebSocket clients."""
+        if self.rig is None:
+            raise RuntimeError("Niet verbonden met OmniRig")
+        if int(self.rig.Status) != ONLINE_STATUS:
+            return {"online": False}
+        freq_a = int(self.rig.FreqA)
+        if freq_a <= 0:
+            freq_a = int(self.rig.Freq)
+        freq_b = int(self.rig.FreqB)
+        return {
+            "online": True,
+            "freq_a": freq_a if freq_a > 0 else None,
+            "freq_b": freq_b if freq_b > 0 else None,
+            "mode": MODE_NAMES.get(int(self.rig.Mode)),
+        }
+
     def set_frequency(self, vfo, frequency_hz):
         if self.rig is None:
             raise RuntimeError("Niet verbonden met OmniRig")
@@ -117,9 +176,20 @@ class RRXPXPApp(object):
         self.mode_var = tk.StringVar(value="USB")
         self.status_var = tk.StringVar(value="Niet verbonden")
         self.current_var = tk.StringVar(value="Frequentie: --   Mode: --")
+        self.ws_var = tk.StringVar(value="RRXP WS: uit")
+
+        self.rig_state = rrxp_ws.RigState()
+        self.ws_config = load_ws_config()
+        self.ws_server = None
+        self._ws_text = None
+        if self.ws_config["enabled"]:
+            self.ws_server = rrxp_ws.WsRigctlServer(
+                self.rig_state, self.ws_config["host"], self.ws_config["port"],
+                self.ws_config["allowed_origins"])
+            self.ws_server.start()
 
         root.title("RRXP communicator XP - OmniRig")
-        root.geometry("390x250")
+        root.geometry("390x280")
         root.resizable(False, False)
         self._build_ui()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -161,6 +231,8 @@ class RRXPXPApp(object):
                                   sticky=tk.EW, pady=8)
         ttk.Label(frame, textvariable=self.status_var).grid(
             row=7, column=0, columnspan=3, sticky=tk.W)
+        ttk.Label(frame, textvariable=self.ws_var).grid(
+            row=8, column=0, columnspan=3, sticky=tk.W, pady=(4, 0))
 
         frame.columnconfigure(1, weight=1)
 
@@ -206,7 +278,51 @@ class RRXPXPApp(object):
             "{}\n\nControleer de verbinding en de schrijfbare "
             "instellingen van de OmniRig-rigdefinitie.".format(exc))
 
+    def sync_websocket(self):
+        """Apply writes from RRXP web pages and publish the rig state.
+        Runs in the Tk thread: only this thread touches OmniRig (COM)."""
+        if self.radio.rig is None:
+            self.rig_state.set_offline()
+            return
+        for request in self.rig_state.take_requests():
+            try:
+                if request[0] == "freq":
+                    self.radio.set_frequency(request[1], request[2])
+                else:
+                    self.radio.set_mode(request[1])
+            except Exception as exc:
+                self.status_var.set("RRXP-opdracht mislukt: {}".format(exc))
+        try:
+            state = self.radio.read_both()
+        except Exception:
+            self.rig_state.set_offline()
+            return
+        if state["online"]:
+            self.rig_state.update_from_rig(
+                True, state["freq_a"], state["freq_b"], state["mode"])
+        else:
+            self.rig_state.set_offline()
+
+    def ws_status_text(self):
+        server = self.ws_server
+        if server is None:
+            return "RRXP WS: uit (rrxp_xp.ini)"
+        host, port = server.address
+        if not server.running:
+            return "RRXP WS: poort {} niet beschikbaar ({})".format(
+                port, server.error or "fout")
+        clients = server.clients
+        if clients:
+            return "RRXP WS: {} pagina('s) verbonden op ws://{}:{}/proxy".format(
+                clients, host, port)
+        return "RRXP WS: wacht op RRXP-pagina (ws://{}:{}/proxy)".format(host, port)
+
     def refresh(self):
+        self.sync_websocket()
+        text = self.ws_status_text()
+        if text != self._ws_text:
+            self._ws_text = text
+            self.ws_var.set(text)
         if self.radio.rig is not None:
             try:
                 state = self.radio.snapshot(self.vfo_var.get())
@@ -227,9 +343,12 @@ class RRXPXPApp(object):
                             state["mode"]))
             except Exception as exc:
                 self.status_var.set("OmniRig uitlezen mislukt: {}".format(exc))
-        self.root.after(500, self.refresh)
+        self.root.after(250, self.refresh)
 
     def close(self):
+        if self.ws_server is not None:
+            self.ws_server.stop()
+        self.rig_state.set_offline()
         self.radio.disconnect()
         self.root.destroy()
 
